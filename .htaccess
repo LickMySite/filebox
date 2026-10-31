@@ -1,0 +1,9 @@
+Options -Indexes -MultiViews
+RewriteEngine On
+
+# XAMPP subdirectory bridge. A dedicated virtual host should serve public/ directly.
+RewriteRule ^(?:app|bin|bootstrap|config|database|resources|storage|tests|vendor)(?:/|$) - [R=404,L,NC]
+RewriteRule ^(?:composer\.(?:json|lock)|README\.md|.*\.sql)$ - [R=404,L,NC]
+RewriteRule (^|/)\. - [R=404,L]
+RewriteRule ^public(?:/|$) - [L]
+RewriteRule ^(.*)$ public/$1 [L]

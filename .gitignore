@@ -1,0 +1,8 @@
+/vendor/
+/config/local.php
+/storage/uploads/*
+!/storage/uploads/.gitkeep
+/storage/logs/*
+!/storage/logs/.gitkeep
+__pycache__/
+*.pyc

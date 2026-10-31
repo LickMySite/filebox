@@ -1,0 +1,22 @@
+{
+    "name": "filebox/local-library",
+    "description": "A local file and note library with browser previews.",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.2",
+        "ext-fileinfo": "*",
+        "ext-mysqli": "*",
+        "ext-mysqlnd": "*",
+        "ext-session": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Filebox\\": "app/"
+        }
+    },
+    "scripts": {
+        "test:unit": "@php tests/test_helpers.php",
+        "test:http": "python -B -m unittest discover -s tests -v"
+    }
+}

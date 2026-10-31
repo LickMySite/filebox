@@ -1,0 +1,10 @@
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+RewriteEngine On
+
+# Never execute or expose arbitrary PHP files under the public directory.
+RewriteRule ^(?!index\.php$).*\.php$ - [R=404,L,NC]
+RewriteRule (^|/)\. - [R=404,L]
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^ - [L]
+RewriteRule ^ index.php [L]
