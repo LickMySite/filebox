@@ -10,7 +10,7 @@ try {
     $root = dirname(__DIR__);
     require $root . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'autoload.php';
     $config = require $root . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'app.php';
-    foreach ([$config['storage_path'], dirname($config['log_path'])] as $directory) {
+    foreach ([$config['storage_path'], dirname($config['log_path']), $config['poster_path']] as $directory) {
         if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
             throw new RuntimeException('Could not create directory: ' . $directory);
         }
@@ -31,7 +31,10 @@ try {
     if ($sql === false) {
         throw new RuntimeException('Database schema is missing.');
     }
-    $connection->query($sql);
+    $connection->multi_query($sql);
+    do {
+        $connection->store_result();
+    } while ($connection->more_results() && $connection->next_result());
     echo "Filebox setup complete. Existing database records were not removed.\n";
 } catch (Throwable $error) {
     fwrite(STDERR, 'Setup failed: ' . $error->getMessage() . PHP_EOL);

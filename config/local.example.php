@@ -10,4 +10,8 @@ return [
         'password' => '',
     ],
     'upload_max_bytes' => 100 * 1024 * 1024,
+    // Free key from https://www.themoviedb.org/settings/api (either the API Key or the API Read Access Token).
+    'tmdb' => [
+        'key' => '',
+    ],
 ];
