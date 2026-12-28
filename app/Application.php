@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Filebox;
 
 use Filebox\Controllers\DriveController;
+use Filebox\Controllers\CollectionController;
 use Filebox\Controllers\FileController;
 use Filebox\Controllers\ItemController;
 use Filebox\Controllers\LibraryController;
@@ -14,6 +15,7 @@ use Filebox\Http\Response;
 use Filebox\Http\Router;
 use Filebox\Http\Session;
 use Filebox\Repositories\DriveRepository;
+use Filebox\Repositories\CollectionRepository;
 use Filebox\Repositories\ItemRepository;
 use Filebox\Repositories\MetadataRepository;
 use Filebox\Services\DriveScanner;
@@ -57,6 +59,7 @@ final class Application
             $drives = new DriveController($request, new DriveService(new DriveRepository($database), $volumes, new DriveScanner()),
                 $volumes, $streamer, $media, (bool) ($this->config['drives_allow_remote_add'] ?? false));
             $metadata = new MetadataController($request, $media, $this->config['poster_path']);
+            $collections = new CollectionController($request, new CollectionRepository($database));
             $router->add(['GET'], '~^/api/items$~', $items->index(...));
             $router->add(['POST'], '~^/api/files$~', $items->upload(...));
             $router->add(['POST'], '~^/api/notes$~', $items->addNote(...));
@@ -68,6 +71,13 @@ final class Application
             $router->add(['POST'], '~^/api/drives$~', $drives->add(...));
             $router->add(['GET'], '~^/api/volumes$~', $drives->volumes(...));
             $router->add(['GET'], '~^/api/drive-files$~', $drives->files(...));
+            $router->add(['GET'], '~^/api/drive-filters$~', $drives->filters(...));
+            $router->add(['PATCH'], '~^/api/drive-files/([^/]+)/state$~', $collections->state(...));
+            $router->add(['GET'], '~^/api/collections$~', $collections->index(...));
+            $router->add(['POST'], '~^/api/collections$~', $collections->create(...));
+            $router->add(['PATCH'], '~^/api/collections/([^/]+)$~', $collections->update(...));
+            $router->add(['DELETE'], '~^/api/collections/([^/]+)$~', $collections->delete(...));
+            $router->add(['POST'], '~^/api/collections/([^/]+)/files/([^/]+)$~', $collections->file(...));
             $router->add(['POST'], '~^/api/drives/([^/]+)/scan$~', $drives->rescan(...));
             $router->add(['PATCH'], '~^/api/drives/([^/]+)$~', $drives->update(...));
             $router->add(['DELETE'], '~^/api/drives/([^/]+)$~', $drives->delete(...));

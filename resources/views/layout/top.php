@@ -8,6 +8,7 @@
     <meta name="app-base" content="<?= htmlspecialchars($basePath, ENT_QUOTES, 'UTF-8') ?>">
     <link rel="stylesheet" href="<?= $url('assets/vendor/font-awesome/css/all.min.css') ?>">
     <link rel="stylesheet" href="<?= $url('assets/css/app.css') ?>">
+    <script src="<?= $url('assets/js/shell.js') ?>" defer></script>
     <script src="<?= $url($page === 'drives' ? 'assets/js/drives.js' : 'assets/js/app.js') ?>" defer></script>
 </head>
 <body>

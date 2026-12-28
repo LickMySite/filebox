@@ -4,6 +4,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 import urllib.error
 import urllib.parse
@@ -221,7 +223,8 @@ class FileboxTests(unittest.TestCase):
         status, _, body = self.request("")
         self.assertEqual(status, 200)
         self.assertIn(b'name="app-base"', body)
-        for asset in ["assets/css/app.css", "assets/js/app.js", "assets/vendor/font-awesome/css/all.min.css",
+        self.assertIn(b'aria-controls="workspaceSidebar"', body)
+        for asset in ["assets/css/app.css", "assets/js/app.js", "assets/js/shell.js", "assets/vendor/font-awesome/css/all.min.css",
                       "assets/vendor/font-awesome/webfonts/fa-solid-900.woff2"]:
             self.assertEqual(self.request(asset)[0], 200, asset)
         for path in ["dashboard.php", "handler.php", "file.php", "no-such-page", "assets/no-such-file.css"]:
@@ -239,6 +242,47 @@ class FileboxTests(unittest.TestCase):
         status, _ = self.post("update_note", id=item_id)
         self.assertEqual(status, 400)
         self.assertEqual(self.request(f"files/{item_id}")[0], 404)
+
+    def test_navigation_toggle_persists_and_handles_blocked_storage(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is needed to exercise the navigation script.")
+        script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const saved = new Map();
+function page(blocked = false) {
+    const sidebar = {hidden: false};
+    const toggle = {hidden: true, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; },
+        addEventListener(name, callback) { this.click = callback; }};
+    const storage = {
+        getItem(key) { if (blocked) throw Error('blocked'); return saved.get(key) || null; },
+        setItem(key, value) { if (blocked) throw Error('blocked'); saved.set(key, value); }
+    };
+    vm.runInNewContext(code, {document: {getElementById(id) {
+        return id === 'workspaceSidebar' ? sidebar : toggle;
+    }}, localStorage: storage});
+    return {sidebar, toggle};
+}
+const first = page();
+assert.strictEqual(first.toggle.hidden, false);
+assert.strictEqual(first.toggle.attrs['aria-expanded'], 'true');
+first.toggle.click();
+assert.strictEqual(first.sidebar.hidden, true);
+assert.strictEqual(first.toggle.attrs['aria-expanded'], 'false');
+const next = page();
+assert.strictEqual(next.sidebar.hidden, true);
+next.toggle.click();
+assert.strictEqual(page().sidebar.hidden, false);
+const unavailable = page(true);
+unavailable.toggle.click();
+assert.strictEqual(unavailable.sidebar.hidden, true);
+"""
+        source = Path(__file__).resolve().parents[1] / "public" / "assets" / "js" / "shell.js"
+        result = subprocess.run([node, "-e", script, str(source)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

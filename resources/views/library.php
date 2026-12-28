@@ -2,7 +2,7 @@
 <?php require __DIR__ . DIRECTORY_SEPARATOR . 'layout' . DIRECTORY_SEPARATOR . 'nav.php'; ?>
 <main id="main" class="main">
     <header class="topbar">
-        <span class="breadcrumb">Workspace <span>/</span> <strong>Library</strong></span>
+        <div class="topbar-start"><button id="navToggle" class="nav-toggle" type="button" aria-controls="workspaceSidebar" aria-expanded="true" aria-label="Hide navigation" hidden><i class="fas fa-bars" aria-hidden="true"></i><span>Menu</span></button><span class="breadcrumb">Workspace <span>/</span> <strong>Library</strong></span></div>
         <span class="topbar-caption"><i class="fas fa-lock" aria-hidden="true"></i> Stored on your server</span>
     </header>
     <div class="page-content">

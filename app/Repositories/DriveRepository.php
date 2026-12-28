@@ -120,7 +120,7 @@ final class DriveRepository
     }
 
     /** @return array{0: list<array>, 1: int} Matching files and the total match count. */
-    public function search(?int $driveId, ?string $kind, string $query, string $sort, int $offset, int $limit): array
+    public function search(?int $driveId, ?string $kind, string $query, string $sort, int $offset, int $limit, array $filters = []): array
     {
         $where = [];
         $params = [];
@@ -132,24 +132,72 @@ final class DriveRepository
             $where[] = 'f.kind = ?';
             $params[] = $kind;
         }
+        if ($filters['favorite'] ?? false) {
+            $where[] = 's.favorite = 1';
+        }
+        if (($filters['genre'] ?? '') !== '') {
+            $where[] = "FIND_IN_SET(?, REPLACE(t.genres, ', ', ',')) > 0";
+            $params[] = $filters['genre'];
+        }
+        if (($filters['year'] ?? null) !== null) {
+            $where[] = 't.year = ?';
+            $params[] = $filters['year'];
+        }
+        if (($filters['rating'] ?? null) !== null) {
+            $where[] = 't.rating >= ?';
+            $params[] = $filters['rating'];
+        }
+        if (($filters['collection'] ?? null) !== null) {
+            $where[] = 'cf.collection_id = ?';
+            $params[] = $filters['collection'];
+        }
         foreach (preg_split('/\s+/u', trim($query), -1, PREG_SPLIT_NO_EMPTY) as $term) {
             $like = '%' . strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
             $where[] = "(f.relative_path LIKE ? ESCAPE '!' OR t.title LIKE ? ESCAPE '!' OR t.genres LIKE ? ESCAPE '!' OR m.episode_title LIKE ? ESCAPE '!')";
             array_push($params, $like, $like, $like, $like);
         }
         $condition = $where ? ' WHERE ' . implode(' AND ', $where) : '';
-        $from = ' FROM drive_files f LEFT JOIN drive_file_media m ON m.drive_file_id = f.id LEFT JOIN media_titles t ON t.id = m.title_id';
+        $from = ' FROM drive_files f LEFT JOIN drive_file_media m ON m.drive_file_id = f.id LEFT JOIN media_titles t ON t.id = m.title_id
+            LEFT JOIN drive_file_state s ON s.drive_file_id = f.id';
+        if (($filters['collection'] ?? null) !== null) {
+            $from .= ' INNER JOIN collection_files cf ON cf.drive_file_id = f.id';
+        }
         $connection = $this->database->connection();
         $total = (int) $connection->execute_query('SELECT COUNT(*)' . $from . $condition, $params ?: null)->fetch_column();
         $rows = $connection->execute_query(
             'SELECT f.id, f.drive_id, f.relative_path, f.name, f.kind, f.file_size, f.modified_at, m.status AS media_status,
                 m.season, m.episode, m.episode_title, m.episode_overview, t.tmdb_type, t.tmdb_id, t.title AS media_title,
                 t.year AS media_year, t.overview AS media_overview, t.genres AS media_genres, t.runtime AS media_runtime,
-                t.rating AS media_rating, t.poster AS media_poster'
-            . $from . $condition . ' ORDER BY ' . (self::SORTS[$sort] ?? self::SORTS['name']) . sprintf(' LIMIT %d OFFSET %d', $limit, $offset),
+                t.rating AS media_rating, t.poster AS media_poster, COALESCE(s.favorite, 0) AS favorite,
+                COALESCE(s.progress_seconds, 0) AS progress_seconds'
+            . $from . $condition . ' ORDER BY ' . (($filters['collection'] ?? null) !== null ? 'cf.position ASC, f.id ASC' : (self::SORTS[$sort] ?? self::SORTS['name'])) . sprintf(' LIMIT %d OFFSET %d', $limit, $offset),
             $params ?: null
         )->fetch_all(MYSQLI_ASSOC);
         return [$rows, $total];
+    }
+
+    public function filterOptions(): array
+    {
+        $rows = $this->database->connection()->query(
+            'SELECT DISTINCT t.genres, t.year FROM media_titles t INNER JOIN drive_file_media m ON m.title_id = t.id'
+        )->fetch_all(MYSQLI_ASSOC);
+        $genres = [];
+        $years = [];
+        foreach ($rows as $row) {
+            foreach (explode(', ', $row['genres']) as $genre) {
+                if ($genre !== '') {
+                    $genres[$genre] = true;
+                }
+            }
+            if ($row['year'] !== null) {
+                $years[(int) $row['year']] = true;
+            }
+        }
+        $genres = array_keys($genres);
+        $years = array_keys($years);
+        natcasesort($genres);
+        rsort($years, SORT_NUMERIC);
+        return ['genres' => array_values($genres), 'years' => $years];
     }
 
     public function findFile(int $id): array

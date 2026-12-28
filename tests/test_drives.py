@@ -24,6 +24,7 @@ class DriveCatalogTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="filebox-drive-"))
         self.drive_id = None
+        self.collection_id = None
         (self.root / "Movies" / "Série été").mkdir(parents=True)
         (self.root / "Music").mkdir()
         (self.root / ".Trashes").mkdir()
@@ -40,6 +41,8 @@ class DriveCatalogTests(unittest.TestCase):
             (self.root / ignored).write_bytes(b"ignored")
 
     def tearDown(self):
+        if self.collection_id:
+            self.call("DELETE", f"api/collections/{self.collection_id}")
         if self.drive_id:
             self.call("DELETE", f"api/drives/{self.drive_id}")
         shutil.rmtree(self.root, ignore_errors=True)
@@ -150,6 +153,79 @@ class DriveCatalogTests(unittest.TestCase):
             self.assertEqual(status, 404, name)
             self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
 
+    def test_favorites_progress_and_collections_offline(self):
+        self.add()
+        names = {row["name"]: row for row in self.files()["files"]}
+        video, audio, image, other = (names[name] for name in ("clip one.MP4", "song.mp3", "photo.jpg", "readme.txt"))
+        self.assertEqual(self.call("PATCH", f"api/drive-files/{video['id']}/state", favorite=True)[0], 200)
+        self.assertEqual(self.call("PATCH", f"api/drive-files/{video['id']}/state", progress=42.5)[0], 200)
+        self.assertEqual(self.call("PATCH", f"api/drive-files/{audio['id']}/state", progress=12)[0], 404)
+        self.assertEqual(self.call("PATCH", f"api/drive-files/{video['id']}/state", progress=-1)[0], 400)
+        self.assertEqual(self.call("PATCH", f"api/drive-files/{video['id']}/state", favorite="yes")[0], 400)
+        status, created = self.call("POST", "api/collections", name="Filebox test collection")
+        self.assertEqual(status, 201, created)
+        self.collection_id = created["id"]
+        route = f"api/collections/{self.collection_id}"
+        self.assertEqual(self.call("PATCH", route, name="Renamed test collection")[0], 200)
+        for file in (video, audio, image, video):
+            self.assertEqual(self.call("POST", f"{route}/files/{file['id']}", action="add")[0], 200)
+        self.assertEqual(self.call("POST", f"{route}/files/{other['id']}", action="add")[0], 404)
+        self.assertEqual(self.call("POST", f"{route}/files/{video['id']}", action="invalid")[0], 400)
+        self.assertEqual([row["id"] for row in self.files(collection=self.collection_id)["files"]], [video["id"], audio["id"], image["id"]])
+        self.assertEqual(self.call("POST", f"{route}/files/{image['id']}", action="up")[0], 200)
+        self.assertEqual([row["id"] for row in self.files(collection=self.collection_id)["files"]], [video["id"], image["id"], audio["id"]])
+        self.assertEqual([row["id"] for row in self.files(collection=self.collection_id, offset=1, limit=1)["files"]], [image["id"]])
+        self.assertEqual(self.files(favorite=1)["total"], 1)
+        self.assertEqual(self.files(genre="Nonexistent Filebox Genre")["total"], 0)
+        self.assertEqual(self.files(year=2199)["total"], 0)
+        self.assertEqual(self.files(rating=9)["total"], 0)
+        self.assertEqual(self.call("GET", "api/drive-files?rating=11")[0], 400)
+        self.assertEqual(self.call("GET", "api/drive-files?year=invalid")[0], 400)
+        self.assertEqual(self.call("GET", "api/drive-filters")[0], 200)
+
+        self.root.rename(str(self.root) + "-away")
+        try:
+            offline = self.files(collection=self.collection_id)["files"]
+            self.assertTrue(all(not row["available"] for row in offline))
+            self.assertTrue(offline[0]["favorite"])
+            self.assertEqual(offline[0]["progress"], 42.5)
+        finally:
+            Path(str(self.root) + "-away").rename(self.root)
+        self.assertEqual(self.call("POST", f"api/drives/{self.drive_id}/scan")[0], 200)
+        self.assertEqual(self.files(favorite=1)["files"][0]["progress"], 42.5)
+        self.assertEqual(self.call("POST", f"{route}/files/{image['id']}", action="remove")[0], 200)
+        self.assertEqual(self.files(collection=self.collection_id)["total"], 2)
+        self.assertEqual(self.call("DELETE", route)[0], 200)
+        self.collection_id = None
+        self.assertTrue((self.root / "photo.jpg").exists())
+
+    def test_collection_spans_cataloged_drives(self):
+        self.add()
+        second = Path(tempfile.mkdtemp(prefix="filebox-second-drive-"))
+        second_id = None
+        try:
+            (second / "second.mp3").write_bytes(b"ID3-test")
+            status, result = self.call("POST", "api/drives", path=str(second), name="Filebox second test drive")
+            self.assertEqual(status, 201, result)
+            second_id = result["drive_id"]
+            status, result = self.call("POST", "api/collections", name="Filebox cross-drive test")
+            self.assertEqual(status, 201, result)
+            self.collection_id = result["id"]
+            first = next(row for row in self.files()["files"] if row["name"] == "photo.jpg")
+            second_file = self.call("GET", f"api/drive-files?drive={second_id}")[1]["files"][0]
+            for file in (first, second_file):
+                self.assertEqual(self.call("POST", f"api/collections/{self.collection_id}/files/{file['id']}", action="add")[0], 200)
+            result = self.call("GET", f"api/drive-files?collection={self.collection_id}")[1]
+            self.assertEqual([row["drive_id"] for row in result["files"]], [self.drive_id, second_id])
+            self.assertEqual(self.call("DELETE", f"api/drives/{second_id}")[0], 200)
+            second_id = None
+            result = self.call("GET", f"api/drive-files?collection={self.collection_id}")[1]
+            self.assertEqual([row["id"] for row in result["files"]], [first["id"]])
+        finally:
+            if second_id:
+                self.call("DELETE", f"api/drives/{second_id}")
+            shutil.rmtree(second, ignore_errors=True)
+
     def test_rescan_rename_remove_and_validation(self):
         self.add()
         before = {row["name"]: row["id"] for row in self.files()["files"]}
@@ -190,6 +266,9 @@ class DriveCatalogTests(unittest.TestCase):
         status, _, body = self.request("drives")
         self.assertEqual(status, 200)
         self.assertIn(b"assets/js/drives.js", body)
+        self.assertIn(b'aria-controls="workspaceSidebar"', body)
+        self.assertIn(b'id="filterSummary"', body)
+        self.assertIn(b'id="clearMovieFilters"', body)
         self.assertEqual(self.request("assets/js/drives.js")[0], 200)
         self.assertEqual(self.request("drive-files/abc")[0], 400)
 

@@ -100,9 +100,9 @@ final class DriveService
     }
 
     /** @return array{0: list<array>, 1: int} */
-    public function files(?int $driveId, ?string $kind, string $query, string $sort, int $offset, int $limit, callable $url): array
+    public function files(?int $driveId, ?string $kind, string $query, string $sort, int $offset, int $limit, callable $url, array $filters = []): array
     {
-        [$rows, $total] = $this->drives->search($driveId, $kind, $query, $sort, $offset, $limit);
+        [$rows, $total] = $this->drives->search($driveId, $kind, $query, $sort, $offset, $limit, $filters);
         $connected = [];
         $files = [];
         foreach ($rows as $row) {
@@ -121,10 +121,17 @@ final class DriveService
                 'available' => $connected[$drive],
                 'url' => $link,
                 'download_url' => $link ? $link . '/download' : null,
+                'favorite' => (bool) $row['favorite'],
+                'progress' => (float) $row['progress_seconds'],
                 'media' => self::media($row, $url),
             ];
         }
         return [$files, $total];
+    }
+
+    public function filterOptions(): array
+    {
+        return $this->drives->filterOptions();
     }
 
     /** Saved movie/TV details for a video row, or null when it has none. */

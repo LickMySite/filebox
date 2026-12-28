@@ -12,6 +12,8 @@ localhost or a trusted development network.
 
 - Multi-file drag-and-drop uploads with progress and per-file retry results.
 - Search across names and notes; category filters, sorting, grid/list views.
+- Dark interface with a show/hide navigation menu; its setting is saved in
+  the current browser.
 - Image, video, audio, PDF, and plain-text previews with previous/next navigation.
 - Atomic filename/note edits and confirmed deletion.
 - HTTP byte ranges for media seeking and bounded text previews.
@@ -24,6 +26,8 @@ localhost or a trusted development network.
 - **Movie and TV details** from TMDB for cataloged videos: posters,
   descriptions, genres, year, runtime, and rating, saved locally so they show
   even when the drive is unplugged. See [Movie and TV details](#movie-and-tv-details).
+- Favorites, video resume positions, movie filters, and ordered collections
+  spanning connected or disconnected drives. See [Movie and TV details](#movie-and-tv-details).
 
 ## Architecture
 
@@ -284,6 +288,22 @@ database; files are never copied, changed, or deleted.
    downloaded.
 4. Use **Rescan** after changing the drive. Files that no longer exist are
    removed from the list; existing entries keep their links.
+
+Use the star or preview button to mark favorites; select **Favorites only** to
+find them. Browser-playable videos resume from the last saved position.
+Genre, year, and minimum TMDB rating filters use saved movie and TV details,
+so videos without those details do not match those filters. Open **Movie & TV
+filters** to use or clear them.
+
+Create a collection, then open a video, audio file, or picture and add it to
+that collection. Select the collection to browse it in order, use the arrows
+to reorder items, or remove items using the X. **Play collection** advances
+automatically after audio and video, skipping disconnected items. Pictures
+stay visible until you choose **Next**. Filters also apply to playback.
+Favorites, progress, and collections are stored in the shared database, not
+on the drives. Rescanning a drive keeps them for files that remain in the
+catalog; removing a cataloged file or drive also removes its saved state and
+collection memberships. Deleting a collection never deletes the actual files.
 
 Scanning can also be done from the command line, which is convenient for very
 large drives:

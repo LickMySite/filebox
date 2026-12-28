@@ -1,4 +1,4 @@
-<aside class="sidebar">
+<aside id="workspaceSidebar" class="sidebar">
     <a href="<?= $url() ?>" class="brand"><span class="brand-mark"><i class="fas fa-cube" aria-hidden="true"></i></span>filebox<span class="brand-dot">.</span></a>
     <div class="workspace-label">YOUR WORKSPACE</div>
     <nav aria-label="Library">

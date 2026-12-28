@@ -5,7 +5,8 @@
     const basePath = document.querySelector('meta[name="app-base"]').content;
     const url = (path) => `${basePath}/${path}`;
     const PAGE = 200;
-    const state = { drives: [], token: '', canAdd: false, files: [], total: 0, request: 0, renameId: null, removeId: null, previewIndex: -1, previewVersion: 0, scanning: false, media: null, lookup: null, matchFile: null };
+    const state = { drives: [], token: '', canAdd: false, files: [], total: 0, request: 0, renameId: null, removeId: null, previewIndex: -1, previewVersion: 0, scanning: false, media: null, lookup: null, matchFile: null, collections: [], collectionEdit: null, playingCollection: false, savePlayback: null };
+    const progressWrites = new Map();
     const icons = { image: 'far fa-image', video: 'fas fa-film', audio: 'fas fa-music', other: 'far fa-file' };
     const kindNames = { image: 'Pictures', video: 'Videos', audio: 'Audio', other: 'Other files' };
     let toastTimer;
@@ -54,6 +55,7 @@
             response = await fetch(url(path), {
                 method,
                 cache: 'no-store',
+                keepalive: path.endsWith('/state'),
                 headers: method === 'GET' ? {} : { 'X-CSRF-Token': state.token, 'Content-Type': 'application/json' },
                 body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify(values || {})
             });
@@ -157,6 +159,8 @@
         } finally {
             setScanning(false);
             await loadDrives();
+            try { await loadCollections(); } catch (error) { notify(`Could not refresh collections: ${error.message}`); }
+            await loadFilterOptions();
             resetFiles();
         }
     }
@@ -165,19 +169,26 @@
         const params = new URLSearchParams({ q: $('search').value.trim(), sort: $('sort').value, offset: String(offset), limit: String(PAGE) });
         if ($('driveFilter').value) params.set('drive', $('driveFilter').value);
         if ($('kindFilter').value) params.set('kind', $('kindFilter').value);
+        for (const [id, key] of [['collectionFilter', 'collection'], ['genreFilter', 'genre'], ['yearFilter', 'year'], ['ratingFilter', 'rating']]) {
+            if ($(id).value) params.set(key, $(id).value);
+        }
+        if ($('favoriteFilter').checked) params.set('favorite', '1');
         return params;
     }
     async function loadFiles(append) {
         const requestId = ++state.request;
         const offset = append ? state.files.length : 0;
+        let loaded = false;
         $('filesGrid').setAttribute('aria-busy', 'true');
         $('libraryError').hidden = true;
         $('loadMore').disabled = true;
+        $('playCollection').disabled = true;
         try {
             const data = await request('GET', `api/drive-files?${filters(offset)}`);
             if (requestId !== state.request) return;
             state.files = append ? state.files.concat(data.files) : data.files;
             state.total = data.total;
+            loaded = true;
             renderFiles(append ? data.files : null);
         } catch (error) {
             if (requestId !== state.request) return;
@@ -188,6 +199,7 @@
             if (requestId === state.request) {
                 $('filesGrid').setAttribute('aria-busy', 'false');
                 $('loadMore').disabled = false;
+                $('playCollection').disabled = !loaded;
             }
         }
     }
@@ -198,7 +210,8 @@
     function renderFiles(added) {
         const drive = driveById(Number($('driveFilter').value));
         const kind = $('kindFilter').value;
-        $('libraryTitle').textContent = `${drive ? drive.name : 'All drives'}${kind ? ` / ${kindNames[kind]}` : ''}`;
+        const collection = state.collections.find((item) => String(item.id) === $('collectionFilter').value);
+        $('libraryTitle').textContent = `${collection ? collection.name : drive ? drive.name : 'All drives'}${kind ? ` / ${kindNames[kind]}` : ''}`;
         $('resultCount').textContent = state.total > state.files.length
             ? `Showing ${state.files.length.toLocaleString()} of ${state.total.toLocaleString()}`
             : plural(state.total, 'file');
@@ -208,7 +221,7 @@
         else $('filesGrid').replaceChildren(...cards);
         $('loadMore').hidden = state.files.length >= state.total;
         $('emptyState').hidden = state.files.length !== 0;
-        const filtered = Boolean($('search').value.trim() || $('kindFilter').value || $('driveFilter').value);
+        const filtered = Boolean($('search').value.trim() || $('kindFilter').value || $('driveFilter').value || $('collectionFilter').value || $('favoriteFilter').checked || $('genreFilter').value || $('yearFilter').value || $('ratingFilter').value);
         $('emptyTitle').textContent = state.drives.length ? 'No matching files' : 'Nothing here yet';
         $('emptyText').textContent = !state.drives.length ? 'Add a drive to see its files here.'
             : filtered ? 'Try a different search, drive, or type.' : 'Your drives have no files yet. Rescan after adding some.';
@@ -222,7 +235,7 @@
         const visual = element('button', `file-visual ${file.kind}`);
         visual.type = 'button';
         visual.setAttribute('aria-label', `Open ${file.name}`);
-        visual.addEventListener('click', () => preview(index));
+        visual.addEventListener('click', () => { state.playingCollection = Boolean($('collectionFilter').value); preview(index); });
         const poster = file.media && file.media.poster_url;
         if (poster || (file.kind === 'image' && file.available)) {
             const image = element('img');
@@ -246,7 +259,7 @@
         const title = element('button', 'file-name', heading || file.name);
         title.type = 'button';
         title.title = file.name;
-        title.addEventListener('click', () => preview(index));
+        title.addEventListener('click', () => { state.playingCollection = Boolean($('collectionFilter').value); preview(index); });
         const details = element('div', 'file-details');
         details.append(element('span', '', bytes(file.file_size)), element('span', '', '/'), element('span', '', date(file.modified_at)));
         info.append(title);
@@ -256,11 +269,25 @@
             info.append(subtitle);
         }
         info.append(details);
+        if (file.kind === 'video' && file.progress > 0) {
+            const seconds = Math.floor(file.progress);
+            const time = seconds >= 3600
+                ? `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+                : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+            info.append(element('span', 'file-subtitle', `Resume at ${time}`));
+        }
         const bottom = element('div', 'file-bottom');
         const where = element('span', '', whereIs(file));
         where.title = whereIs(file);
         bottom.append(where);
         const actions = element('div');
+        const favorite = actionButton(file.favorite ? 'Remove from favorites' : 'Add to favorites', file.favorite ? 'favorite-active' : '', file.favorite ? 'fas fa-star' : 'far fa-star', () => toggleFavorite(file));
+        actions.append(favorite);
+        if ($('collectionFilter').value) {
+            actions.append(actionButton('Move earlier in collection', '', 'fas fa-arrow-up', () => changeCollectionFile(file, 'up')),
+                actionButton('Move later in collection', '', 'fas fa-arrow-down', () => changeCollectionFile(file, 'down')),
+                actionButton('Remove from collection', '', 'fas fa-times', () => changeCollectionFile(file, 'remove')));
+        }
         if (file.available) {
             const download = element('a', 'icon-button');
             download.href = file.download_url;
@@ -294,6 +321,8 @@
     function preview(index) {
         const file = state.files[index];
         if (!file) return;
+        if (state.savePlayback) state.savePlayback();
+        state.savePlayback = null;
         state.previewIndex = index;
         const version = ++state.previewVersion;
         const current = () => state.previewVersion === version && $('previewDialog').open;
@@ -303,8 +332,12 @@
         if (file.available) $('previewDownload').href = file.download_url;
         $('previewPosition').textContent = `${(index + 1).toLocaleString()} of ${state.total.toLocaleString()}`;
         $('previousFile').disabled = index === 0;
-        $('nextFile').disabled = index >= state.files.length - 1;
+        $('nextFile').disabled = index >= state.files.length - 1 && state.files.length >= state.total;
         $('previewBody').replaceChildren();
+        $('previewFavorite').textContent = file.favorite ? 'Remove from favorites' : 'Add to favorites';
+        $('previewFavorite').setAttribute('aria-pressed', String(file.favorite));
+        $('addToCollection').disabled = file.kind === 'other';
+        $('addCollectionFile').disabled = file.kind === 'other';
         renderDetails(file);
         if (!$('previewDialog').open) $('previewDialog').showModal();
         if (!file.available) {
@@ -326,6 +359,35 @@
             media.autoplay = true;
             media.preload = 'metadata';
             media.src = file.url;
+            if (file.kind === 'video') {
+                let completed = false;
+                let lastSaved = 0;
+                const save = () => {
+                    if (completed || media.readyState === 0 || !Number.isFinite(media.currentTime)) return;
+                    file.progress = media.currentTime;
+                    saveProgress(file.id, media.currentTime);
+                };
+                state.savePlayback = save;
+                media.addEventListener('loadedmetadata', () => {
+                    if (file.progress > 0 && Number.isFinite(media.duration) && file.progress < media.duration - 1) {
+                        media.currentTime = file.progress;
+                    }
+                }, { once: true });
+                media.addEventListener('timeupdate', () => {
+                    if (Date.now() - lastSaved >= 5000 && media.currentTime > 0) {
+                        lastSaved = Date.now();
+                        save();
+                    }
+                });
+                media.addEventListener('pause', save);
+                media.addEventListener('seeked', save);
+                media.addEventListener('ended', () => {
+                    completed = true;
+                    file.progress = 0;
+                    saveProgress(file.id, 0);
+                });
+            }
+            media.addEventListener('ended', () => { if (state.playingCollection && current()) advanceCollection(); });
             media.addEventListener('error', () => { if (current()) fallback(file, 'Cannot play here', 'Your browser cannot play this format or codec (common for MKV, AVI, WMV, and WMA), or the file was moved. Download it to play it in a media player such as VLC.', true); });
             $('previewBody').append(media);
         }
@@ -333,8 +395,177 @@
     async function stepPreview(direction) {
         const target = state.previewIndex + direction;
         if (target >= state.files.length && state.files.length < state.total) await loadFiles(true);
-        preview(target);
+        if (state.playingCollection && direction === 1) await advanceCollection();
+        else preview(target);
     }
+
+    async function advanceCollection() {
+        let next = state.previewIndex + 1;
+        const version = state.previewVersion;
+        while (true) {
+            if (!state.playingCollection || state.previewVersion !== version) return;
+            if (next >= state.files.length && state.files.length < state.total) {
+                const previousLength = state.files.length;
+                await loadFiles(true);
+                if (!state.playingCollection || state.previewVersion !== version) return;
+                if (state.files.length === previousLength) {
+                    state.playingCollection = false;
+                    return;
+                }
+            }
+            if (next >= state.files.length) {
+                state.playingCollection = false;
+                notify('End of collection.');
+                return;
+            }
+            if (state.files[next].available) {
+                preview(next);
+                return;
+            }
+            next++;
+        }
+    }
+
+    function saveProgress(id, progress) {
+        let write = progressWrites.get(id);
+        if (!write) {
+            write = { pending: null, running: false };
+            progressWrites.set(id, write);
+        }
+        write.pending = Math.min(604800, Math.max(0, progress));
+        if (write.running) return;
+        const flush = async () => {
+            write.running = true;
+            while (write.pending !== null) {
+                const value = write.pending;
+                write.pending = null;
+                try {
+                    await request('PATCH', `api/drive-files/${id}/state`, { progress: value });
+                } catch (error) {
+                    notify(`Could not save playback progress: ${error.message}`);
+                }
+            }
+            write.running = false;
+            progressWrites.delete(id);
+        };
+        flush();
+    }
+
+    async function toggleFavorite(file) {
+        try {
+            await request('PATCH', `api/drive-files/${file.id}/state`, { favorite: !file.favorite });
+            file.favorite = !file.favorite;
+            renderFiles(null);
+            if ($('previewDialog').open && state.files[state.previewIndex] === file) {
+                $('previewFavorite').textContent = file.favorite ? 'Remove from favorites' : 'Add to favorites';
+                $('previewFavorite').setAttribute('aria-pressed', String(file.favorite));
+            }
+            if ($('favoriteFilter').checked && !file.favorite && !$('previewDialog').open) resetFiles();
+        } catch (error) { notify(error.message); }
+    }
+
+    async function loadCollections(selected = $('collectionFilter').value) {
+        const data = await request('GET', 'api/collections');
+        state.collections = data.collections;
+        const options = state.collections.map((collection) => new Option(`${collection.name} (${collection.file_count})`, String(collection.id)));
+        $('collectionFilter').replaceChildren(new Option('All collections', ''), ...options);
+        $('collectionFilter').value = state.collections.some((collection) => String(collection.id) === selected) ? selected : '';
+        $('addToCollection').replaceChildren(new Option('Choose a collection', ''), ...state.collections.map((collection) => new Option(collection.name, String(collection.id))));
+        collectionControls();
+    }
+
+    async function loadFilterOptions() {
+        try {
+            const data = await request('GET', 'api/drive-filters');
+            for (const [id, values, label] of [['genreFilter', data.genres, 'All genres'], ['yearFilter', data.years, 'All years']]) {
+                const selected = $(id).value;
+                $(id).replaceChildren(new Option(label, ''), ...values.map((value) => new Option(String(value), String(value))));
+                if (values.some((value) => String(value) === selected)) $(id).value = selected;
+            }
+            updateMovieFilterState();
+        } catch (error) { notify(`Could not load movie filters: ${error.message}`); }
+    }
+
+    function updateMovieFilterState() {
+        $('filterSummary').hidden = !['genreFilter', 'yearFilter', 'ratingFilter'].some((id) => $(id).value);
+    }
+
+    function collectionControls() {
+        const selected = Boolean($('collectionFilter').value);
+        for (const id of ['renameCollection', 'deleteCollection', 'playCollection']) $(id).hidden = !selected;
+        $('sort').disabled = selected;
+    }
+
+    async function changeCollectionFile(file, action, collectionId = $('collectionFilter').value) {
+        if (!collectionId) {
+            notify('Choose a collection first.');
+            return;
+        }
+        try {
+            await request('POST', `api/collections/${collectionId}/files/${file.id}`, { action });
+            await loadCollections($('collectionFilter').value);
+            if (action === 'add') notify('Added to collection.');
+            else resetFiles();
+        } catch (error) { notify(error.message); }
+    }
+
+    function openCollection(edit) {
+        const collection = state.collections.find((item) => String(item.id) === $('collectionFilter').value);
+        state.collectionEdit = edit && collection ? collection.id : null;
+        $('collectionTitle').textContent = state.collectionEdit ? 'Rename collection' : 'New collection';
+        $('collectionName').value = state.collectionEdit ? collection.name : '';
+        $('collectionStatus').textContent = '';
+        $('collectionDialog').showModal();
+        $('collectionName').select();
+    }
+
+    $('newCollection').addEventListener('click', () => openCollection(false));
+    $('renameCollection').addEventListener('click', () => openCollection(true));
+    $('collectionForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        formBusy('collectionDialog', true);
+        try {
+            const editing = state.collectionEdit;
+            const result = await request(editing ? 'PATCH' : 'POST', editing ? `api/collections/${editing}` : 'api/collections', { name: $('collectionName').value });
+            $('collectionDialog').close();
+            try { await loadCollections(String(editing || result.id)); }
+            catch (error) { notify(`Collection saved, but the list could not be refreshed: ${error.message}`); }
+            resetFiles();
+        } catch (error) { $('collectionStatus').textContent = error.message; }
+        finally { formBusy('collectionDialog', false); }
+    });
+    $('deleteCollection').addEventListener('click', () => {
+        const collection = state.collections.find((item) => String(item.id) === $('collectionFilter').value);
+        if (!collection) return;
+        $('deleteCollectionText').textContent = `${collection.name} (${plural(collection.file_count, 'file')})`;
+        $('deleteCollectionStatus').textContent = '';
+        $('deleteCollectionDialog').showModal();
+    });
+    $('deleteCollectionForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        formBusy('deleteCollectionDialog', true);
+        try {
+            await request('DELETE', `api/collections/${$('collectionFilter').value}`);
+            $('deleteCollectionDialog').close();
+            try { await loadCollections(''); }
+            catch (error) { notify(`Collection deleted, but the list could not be refreshed: ${error.message}`); }
+            resetFiles();
+        } catch (error) { $('deleteCollectionStatus').textContent = error.message; }
+        finally { formBusy('deleteCollectionDialog', false); }
+    });
+    $('playCollection').addEventListener('click', () => {
+        state.playingCollection = true;
+        state.previewIndex = -1;
+        advanceCollection();
+    });
+    $('previewFavorite').addEventListener('click', () => {
+        const file = state.files[state.previewIndex];
+        if (file) toggleFavorite(file);
+    });
+    $('addCollectionFile').addEventListener('click', () => {
+        const file = state.files[state.previewIndex];
+        if (file) changeCollectionFile(file, 'add', $('addToCollection').value);
+    });
 
     function episodeCode(media) {
         if (media.season === null || media.episode === null) return '';
@@ -460,6 +691,7 @@
         banner(failure ? `Lookup stopped: ${failure.message}`
             : `${run.stop ? 'Stopped' : 'Finished'}: ${matched.toLocaleString()} of ${plural(done, 'video')} matched.${done > matched ? ' To fix one, open it and choose Find details.' : ''}`);
         await loadMediaStatus();
+        await loadFilterOptions();
         resetFiles();
     }
 
@@ -503,6 +735,7 @@
             const reopen = $('previewDialog').open;
             await loadFiles(false);
             loadMediaStatus();
+            loadFilterOptions();
             const index = state.files.findIndex((item) => item.id === file.id);
             if (reopen && index >= 0) preview(index);
             else if (reopen) $('previewDialog').close();
@@ -637,6 +870,8 @@
             $('removeDialog').close();
             notify(result.message);
             await loadDrives();
+            try { await loadCollections(); } catch (error) { notify(`Could not refresh collections: ${error.message}`); }
+            await loadFilterOptions();
             resetFiles();
         } catch (error) { $('removeStatus').textContent = error.message; }
         finally { formBusy('removeDialog', false); }
@@ -646,7 +881,16 @@
     document.querySelectorAll('dialog').forEach((dialog) => dialog.addEventListener('cancel', (event) => {
         if (dialog.dataset.busy === 'true') event.preventDefault();
     }));
-    $('previewDialog').addEventListener('close', () => { state.previewVersion++; $('previewBody').replaceChildren(); });
+    $('previewDialog').addEventListener('close', () => {
+        if (state.savePlayback) state.savePlayback();
+        state.savePlayback = null;
+        state.playingCollection = false;
+        state.previewVersion++;
+        $('previewBody').replaceChildren();
+        if ($('favoriteFilter').checked) resetFiles();
+        else renderFiles(null);
+    });
+    window.addEventListener('pagehide', () => { if (state.savePlayback) state.savePlayback(); });
     $('previewDialog').addEventListener('keydown', (event) => {
         if (['VIDEO', 'AUDIO'].includes(event.target.tagName)) return;
         if (event.key === 'ArrowLeft') stepPreview(-1);
@@ -655,10 +899,16 @@
     $('previousFile').addEventListener('click', () => stepPreview(-1));
     $('nextFile').addEventListener('click', () => stepPreview(1));
     $('openAddDrive').addEventListener('click', openAddDrive);
-    $('refreshDrives').addEventListener('click', async () => { await loadDrives(); resetFiles(); });
+    $('refreshDrives').addEventListener('click', async () => { await loadDrives(); await loadFilterOptions(); resetFiles(); });
     $('loadMore').addEventListener('click', () => loadFiles(true));
     $('search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => loadFiles(false), 250); });
-    ['driveFilter', 'kindFilter', 'sort'].forEach((id) => $(id).addEventListener('change', resetFiles));
+    ['driveFilter', 'kindFilter', 'sort', 'genreFilter', 'yearFilter', 'ratingFilter', 'favoriteFilter'].forEach((id) => $(id).addEventListener('change', () => { state.playingCollection = false; updateMovieFilterState(); resetFiles(); }));
+    $('clearMovieFilters').addEventListener('click', () => {
+        ['genreFilter', 'yearFilter', 'ratingFilter'].forEach((id) => { $(id).value = ''; });
+        updateMovieFilterState();
+        resetFiles();
+    });
+    $('collectionFilter').addEventListener('change', () => { state.playingCollection = false; collectionControls(); resetFiles(); });
     function setView(list) {
         $('filesGrid').classList.toggle('list-mode', list);
         $('listView').classList.toggle('selected', list);
@@ -672,5 +922,10 @@
     $('listView').addEventListener('click', () => setView(true));
     try { setView(localStorage.getItem('filebox-drive-view') === 'list'); }
     catch { /* Browser storage is optional. */ }
-    loadDrives().then(() => loadFiles(false));
+    loadDrives().then(async (loaded) => {
+        if (!loaded) return;
+        try { await loadCollections(); } catch (error) { notify(`Could not load collections: ${error.message}`); }
+        await loadFilterOptions();
+        loadFiles(false);
+    });
 })();

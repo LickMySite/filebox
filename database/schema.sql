@@ -66,3 +66,25 @@ CREATE TABLE IF NOT EXISTS drive_file_media (
     CONSTRAINT drive_file_media_file FOREIGN KEY (drive_file_id) REFERENCES drive_files (id) ON DELETE CASCADE,
     CONSTRAINT drive_file_media_title FOREIGN KEY (title_id) REFERENCES media_titles (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS drive_file_state (
+    drive_file_id INT PRIMARY KEY,
+    favorite BOOLEAN NOT NULL DEFAULT FALSE,
+    progress_seconds DOUBLE NOT NULL DEFAULT 0,
+    CONSTRAINT drive_file_state_file FOREIGN KEY (drive_file_id) REFERENCES drive_files (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS collections (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS collection_files (
+    collection_id INT NOT NULL,
+    drive_file_id INT NOT NULL,
+    position BIGINT NOT NULL,
+    PRIMARY KEY (collection_id, drive_file_id),
+    INDEX collection_files_order (collection_id, position, drive_file_id),
+    CONSTRAINT collection_files_collection FOREIGN KEY (collection_id) REFERENCES collections (id) ON DELETE CASCADE,
+    CONSTRAINT collection_files_file FOREIGN KEY (drive_file_id) REFERENCES drive_files (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

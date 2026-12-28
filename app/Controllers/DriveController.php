@@ -62,8 +62,30 @@ final class DriveController
         if ($offset === false || $limit === false) {
             throw new HttpException('Invalid page.');
         }
-        [$files, $total] = $this->drives->files($drive, $kind === '' ? null : $kind, $query, $sort, $offset, $limit, $this->request->url(...));
+        $genre = $_GET['genre'] ?? '';
+        $year = ($_GET['year'] ?? '') === '' ? null
+            : filter_var($_GET['year'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1870, 'max_range' => 2200]]);
+        $rating = ($_GET['rating'] ?? '') === '' ? null : filter_var($_GET['rating'], FILTER_VALIDATE_FLOAT);
+        $favorite = $_GET['favorite'] ?? '';
+        $collectionValue = $_GET['collection'] ?? '';
+        if (!is_string($collectionValue)) {
+            throw new HttpException('Invalid collection filter.');
+        }
+        $collection = $collectionValue === '' ? null : ItemController::id($collectionValue);
+        if (!is_string($genre) || strlen($genre) > 255 || !preg_match('//u', $genre) || $year === false
+            || $rating === false || ($rating !== null && ($rating < 0 || $rating > 10))
+            || !in_array($favorite, ['', '1'], true)) {
+            throw new HttpException('Invalid catalog filter.');
+        }
+        [$files, $total] = $this->drives->files($drive, $kind === '' ? null : $kind, $query, $sort, $offset, $limit,
+            $this->request->url(...), ['genre' => $genre, 'year' => $year, 'rating' => $rating,
+                'favorite' => $favorite === '1', 'collection' => $collection]);
         Response::json(['success' => true, 'files' => $files, 'total' => $total, 'offset' => $offset]);
+    }
+
+    public function filters(): void
+    {
+        Response::json(['success' => true] + $this->drives->filterOptions());
     }
 
     public function add(): void
