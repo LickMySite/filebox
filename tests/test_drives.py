@@ -3,6 +3,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import unittest
@@ -271,6 +272,16 @@ class DriveCatalogTests(unittest.TestCase):
         self.assertIn(b'id="clearMovieFilters"', body)
         self.assertEqual(self.request("assets/js/drives.js")[0], 200)
         self.assertEqual(self.request("drive-files/abc")[0], 400)
+
+    def test_gallery_assets_use_current_versions(self):
+        _, _, body = self.request("drives")
+        root = Path(__file__).resolve().parents[1] / "public"
+        for asset in ("assets/js/drives.js", "assets/css/app.css"):
+            pattern = rb'["\']([^"\']*' + re.escape(asset.encode()) + rb'\?v=(\d+))["\']'
+            match = re.search(pattern, body)
+            self.assertIsNotNone(match, asset)
+            self.assertEqual(int(match.group(2)), int((root / asset).stat().st_mtime))
+            self.assertEqual(self.request(match.group(1).decode())[0], 200, asset)
 
 
 if __name__ == "__main__":

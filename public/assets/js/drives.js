@@ -303,7 +303,13 @@
             actions.append(offline);
         }
         bottom.append(actions);
-        article.append(visual, info, bottom);
+        const reveal = element('div', 'card-reveal');
+        const extra = element('div', 'card-extra');
+        const overview = file.media && (file.media.episode_overview || file.media.overview);
+        if (overview) extra.append(element('p', 'card-description', overview));
+        info.querySelectorAll('.file-subtitle, .file-details').forEach((item) => extra.append(item.cloneNode(true)));
+        reveal.append(extra, bottom);
+        article.append(visual, info, reveal);
         return article;
     }
 
@@ -356,7 +362,7 @@
         } else {
             const media = element(file.kind);
             media.controls = true;
-            media.autoplay = true;
+            media.autoplay = false;
             media.preload = 'metadata';
             media.src = file.url;
             if (file.kind === 'video') {

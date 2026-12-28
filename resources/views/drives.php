@@ -49,7 +49,7 @@
             </details>
             <p class="catalog-hint">Collection playback skips offline items; use Next to advance from a picture.</p>
             <div id="libraryError" class="error-banner" role="alert" hidden></div>
-            <div id="filesGrid" class="file-grid" aria-live="polite" aria-busy="true"></div>
+            <div id="filesGrid" class="file-grid drive-gallery" aria-live="polite" aria-busy="true"></div>
             <div class="load-more"><button id="loadMore" class="button secondary" hidden>Show more</button></div>
             <div id="emptyState" class="empty-state" hidden><i class="far fa-folder-open" aria-hidden="true"></i><h3 id="emptyTitle">Nothing here yet</h3><p id="emptyText">Add a drive to see its files here.</p></div>
         </section>

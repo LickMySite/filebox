@@ -366,7 +366,10 @@ file names are sent to TMDB; your files are never uploaded.
 
 Videos with details show their poster and title in the file list, and the
 preview shows the description, genres, runtime, rating, and a TMDB link.
-Search also matches titles and genres (for example `comedy`).
+In grid view, hover over or keyboard-focus a card to see its description and
+actions; hovering never starts playback. On touch devices, actions remain
+visible and tapping the card opens its preview. Search also matches titles
+and genres (for example `comedy`).
 
 Titles are guessed from file and folder names. `Movie Title (2010).mkv`,
 `Movie.Title.2010.1080p.mkv`, `Show Name S01E02.mkv`, and
